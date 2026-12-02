@@ -184,9 +184,21 @@ function paintSky() {
   cx.fillStyle = `rgba(${tod.hill[0] | 0},${tod.hill[1] | 0},${tod.hill[2] | 0},${tod.hill[3]})`; cx.beginPath(); cx.moveTo(0, H);
   for (let x = 0; x <= W + 8; x += 8) { const u = x + o1; cx.lineTo(x, H * 0.84 - (Math.sin(u * 0.006) * 18 + Math.sin(u * 0.017) * 8 + 14)); }
   cx.lineTo(W, H); cx.fill();
+  // 树线：先画平缓的地面，再在固定的世界位置种一棵棵树（每 14 px 一格，按格子编号哈希决定有没有树、多高）。
+  // 之前用 sin(u*0.7) 每 4 px 采样，频率超过采样极限发生混叠，看起来树在往反方向走。
   cx.fillStyle = rgb(tod.tree); cx.beginPath(); cx.moveTo(0, H);
-  for (let x = 0; x <= W + 4; x += 4) { const u = x + o2, y = H * 0.9 - (Math.sin(u * 0.013) * 8 + Math.sin(u * 0.051) * 4 + (Math.sin(u * 0.7) > 0.6 ? 10 : 0)); cx.lineTo(x, y); }
+  const gy = u => H * 0.9 - (Math.sin(u * 0.013) * 8 + Math.sin(u * 0.051) * 4);
+  for (let x = 0; x <= W + 4; x += 4) cx.lineTo(x, gy(x + o2));
   cx.lineTo(W, H); cx.fill();
+  const CELL = 14, h01 = n => { n = Math.imul(n ^ (n >>> 13), 0x5bd1e995); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
+  cx.beginPath();
+  for (let c = Math.floor(o2 / CELL) - 1; c * CELL - o2 < W + CELL; c++) {
+    const r = h01(c * 7919 + 17); if (r < 0.35) continue;
+    const u = c * CELL + h01(c * 31 + 5) * CELL * 0.6, x = u - o2, base = gy(u) + 3;
+    const hh = 9 + h01(c * 131 + 9) * 16, ww = hh * (0.28 + h01(c * 57) * 0.1);
+    cx.moveTo(x - ww, base); cx.lineTo(x - ww * 0.55, base - hh * 0.45); cx.lineTo(x - ww * 0.75, base - hh * 0.45);
+    cx.lineTo(x, base - hh); cx.lineTo(x + ww * 0.75, base - hh * 0.45); cx.lineTo(x + ww * 0.55, base - hh * 0.45); cx.lineTo(x + ww, base); cx.closePath(); }
+  cx.fill();
 }
 function draw() {
   paintSky();
