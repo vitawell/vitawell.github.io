@@ -25,6 +25,10 @@
   .btns { display:flex; gap:10px; flex-wrap:wrap; }
   .btn { flex:1 1 140px; text-align:center; text-decoration:none; padding:13px 16px; border-radius:12px; font-weight:600; }
   .btn.main { background:var(--accent); color:#1a1405; } .btn.alt { background:rgba(255,255,255,.08); color:var(--ink); }
+  .flock { display:flex; align-items:center; gap:16px; margin-top:18px; padding:18px 20px; border-radius:22px; text-decoration:none; color:var(--ink);
+           background:linear-gradient(135deg, #3a2f5e 0%, #8a5a83 55%, #e8946a 100%); box-shadow:0 20px 60px rgba(0,0,0,.3); }
+  .flock .ico { font-size:34px; } .flock b { font-size:18px; display:block; } .flock span { font-size:14px; color:rgba(255,245,235,.85); }
+  .flock .go { margin-left:auto; font-size:22px; opacity:.8; }
   .more { margin-top:28px; color:var(--dim); font-size:14px; }
   .more a { color:var(--ink); }
 </style>
@@ -49,6 +53,12 @@
       </div>
     </div>
   </section>
+
+  <a class="flock" href="starlings.html">
+    <div class="ico">🐦</div>
+    <div><b>椋鸟群飞</b><span>几百只椋鸟在黄昏里像一团烟一样变形。点一下，它们会散开躲避，再聚拢回来。</span></div>
+    <div class="go">›</div>
+  </a>
 
   <p class="more">源码：<a href="https://github.com/vitawell/tiny-planet">github.com/vitawell/tiny-planet</a> · 更多项目见 <a href="https://github.com/vitawell">GitHub</a></p>
 </main>
