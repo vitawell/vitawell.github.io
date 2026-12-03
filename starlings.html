@@ -19,7 +19,7 @@
 <body>
 <canvas id="c"></canvas>
 <div class="ui"><a href="./">← 回主页</a><b>椋鸟群飞</b><span id="n"></span></div>
-<div class="hint" id="hint">点一下屏幕，像一只隼扑进鸟群</div>
+<div class="hint" id="hint">点一下屏幕，像一只隼扑进鸟群，看暗带一道道扫开</div>
 <script>
 // 椋鸟群飞（murmuration）
 // 每只鸟只看离自己最近的约 7 只同伴（真实椋鸟是“拓扑邻居”，约 6–7 只，Ballerini 等 2008），
@@ -46,6 +46,10 @@ for (let i = 0; i < N; i++) {
 // 栖息地中心慢慢绕圈游走，鸟群跟着它在天空里翻卷
 const roost = { x: 0, y: 20, z: 0 };
 let t = 0, hawk = null, ripples = [];
+// 暗带波（Science, 2026-11-26）：隼扑来时，鸟一只接一只侧翻，把深色的翅面亮给隼看。
+// 侧翻从隼那边一圈圈往外传，约每 0.75 秒发出一道，所以鸟群里会扫过一条条暗带。
+const BAND_DT = 0.75, BAND_V = 20, BAND_W = 3.2, BAND_N = 5;
+let waves = [];
 
 // 相机：慢慢绕着鸟群转
 const cam = { yaw: 0, dist: 95, h: 4, f: 1, tx: 0, ty: 20, tz: 0 };   // 镜头慢慢跟着鸟群的重心
@@ -203,6 +207,7 @@ function paintSky() {
 function draw() {
   paintSky();
   const pts = [];
+  waves = waves.filter(w => t - w.t0 < BAND_DT * (BAND_N - 1) + 4);
   for (let i = 0; i < N; i++) { const p = project(px[i], py[i], pz[i]); if (!p) continue;
     const q = project(px[i] - vx[i] * 0.04, py[i] - vy[i] * 0.04, pz[i] - vz[i] * 0.04); pts.push([p[3], p, q, i]); }
   pts.sort((a, b) => b[0] - a[0]);
@@ -213,15 +218,24 @@ function draw() {
   for (const [z, p, q, i] of pts) {
     const near = Math.min(1, 140 / z);
     let fx = vx[i], fy = vy[i], fz = vz[i]; const fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
-    let rx = -fz, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;   // 右手方向（水平）
-    const ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;                       // 背向上
+    let rx = -fz, ry = 0, rz = fx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;   // 右手方向（水平）
+    let ux = -rz * fy, uy = rz * fx - rx * fz, uz = rx * fy;                       // 背向上
+    // 暗带：这只鸟正在某一道波上，就往背离隼的一侧侧翻，翅面整片对着观众，看起来更大更暗
+    let dk = 0, side = 1;
+    for (const w of waves) { const dx = px[i] - w.x, dy = py[i] - w.y, dz = pz[i] - w.z, d = Math.hypot(dx, dy, dz);
+      for (let k = 0; k < BAND_N; k++) { const age = t - w.t0 - k * BAND_DT; if (age < 0) break;
+        const r = age * BAND_V, g = Math.exp(-(((d - r) / BAND_W) ** 2)) * Math.max(0, 1 - age / 4);
+        if (g > dk) { dk = g; side = dx * rx + dz * rz >= 0 ? 1 : -1; } } }
+    if (dk > 0.02) { const a = dk * 1.15 * side, ca = Math.cos(a), sa = Math.sin(a);
+      const nrx = rx * ca + ux * sa, nry = ry * ca + uy * sa, nrz = rz * ca + uz * sa;
+      ux = ux * ca - rx * sa; uy = uy * ca - ry * sa; uz = uz * ca - rz * sa; rx = nrx; ry = nry; rz = nrz; }
     const glide = Math.sin(t * 0.9 + i * 2.3) > 0.6 && fear[i] < 0.2;   // 约两成时间在滑翔
-    const th = glide ? 0.3 : 0.15 + 0.85 * Math.sin(t * (14 + fear[i] * 8) + i * 1.7);
+    const th = dk > 0.3 ? 0.1 : glide ? 0.3 : 0.15 + 0.85 * Math.sin(t * (14 + fear[i] * 8) + i * 1.7);
     const ct = Math.cos(th), st = Math.sin(th);
-    const B = (a, b, c) => project(px[i] + (fx * a + rx * b + ux * c) * U, py[i] + (fy * a + uy * c) * U, pz[i] + (fz * a + rz * b + uz * c) * U);
+    const B = (a, b, c) => project(px[i] + (fx * a + rx * b + ux * c) * U, py[i] + (fy * a + ry * b + uy * c) * U, pz[i] + (fz * a + rz * b + uz * c) * U);
     const wing = (a, r, sd) => B(a, sd * r * ct, r * st);
     const beak = B(1.75, 0, 0); if (!beak) continue;
-    cx.fillStyle = `rgba(${col},${0.55 + 0.42 * near})`; cx.beginPath(); cx.moveTo(beak[0], beak[1]);
+    const dc = 1 - 0.6 * dk; cx.fillStyle = `rgba(${tod.bird[0] * dc | 0},${tod.bird[1] * dc | 0},${tod.bird[2] * dc | 0},${Math.min(1, 0.55 + 0.42 * near + 0.3 * dk)})`; cx.beginPath(); cx.moveTo(beak[0], beak[1]);
     const half = sd => {
       const head = B(1.1, 0.26 * sd, 0), sh = B(0.6, 0.34 * sd, 0), c1 = wing(0.5, 1.07, sd), tip = wing(-0.45, 1.95, sd),
             c2 = wing(-0.55, 0.82, sd), waist = B(-0.8, 0.32 * sd, 0), rump = B(-1.0, 0.22 * sd, 0), tail = B(-1.45, 0.34 * sd, 0);
@@ -262,6 +276,7 @@ function tap(sx, sy) {
   const use = best < 120 ? bp : w;
   hawk = { x: use.x, y: use.y + 8, z: use.z, r: 13, life: 1, vx: (Math.random() - 0.5) * 16, vy: -22, vz: (Math.random() - 0.5) * 16 };
   ripples.push({ x: sx, y: sy, a: 1 });
+  waves.push({ x: use.x, y: use.y, z: use.z, t0: t });
   const h = document.getElementById("hint"); h.style.opacity = 0;
 }
 cv.addEventListener("pointerdown", e => { e.preventDefault(); tap(e.clientX, e.clientY); });
