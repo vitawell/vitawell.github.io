@@ -11,6 +11,7 @@
   .ui { position:fixed; left:0; right:0; top:0; display:flex; justify-content:space-between; align-items:center; padding:14px 16px;
         font:14px/1.4 -apple-system, "PingFang SC", "Noto Sans SC", system-ui, sans-serif; color:rgba(255,245,235,.9); pointer-events:none; }
   .ui a { pointer-events:auto; color:inherit; text-decoration:none; background:rgba(20,14,30,.35); padding:7px 12px; border-radius:999px; }
+  .ui button { pointer-events:auto; font:inherit; color:inherit; border:0; background:rgba(20,14,30,.35); padding:7px 12px; border-radius:999px; margin-right:8px; }
   .ui b { font-weight:600; letter-spacing:.05em; }
   .hint { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); font:14px/1.4 -apple-system, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
           color:rgba(255,245,235,.85); background:rgba(20,14,30,.35); padding:8px 14px; border-radius:999px; pointer-events:none; transition:opacity 1.2s; white-space:nowrap; }
@@ -18,8 +19,8 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div class="ui"><a href="./">← 回主页</a><b>椋鸟群飞</b><span id="n"></span></div>
-<div class="hint" id="hint">点一下屏幕，像一只隼扑进鸟群，看暗带一道道扫开</div>
+<div class="ui"><a href="./">← 回主页</a><b>椋鸟群飞</b><span><button id="snd" aria-label="声音">🔇 静音</button><span id="n"></span></span></div>
+<div class="hint" id="hint">点一下屏幕，像一只隼扑进鸟群，看暗带一道道扫开；右上角可开声</div>
 <script>
 // 椋鸟群飞（murmuration）
 // 每只鸟只看离自己最近的约 7 只同伴（真实椋鸟是“拓扑邻居”，约 6–7 只，Ballerini 等 2008），
@@ -279,7 +280,24 @@ function tap(sx, sy) {
   waves.push({ x: use.x, y: use.y, z: use.z, t0: t });
   const h = document.getElementById("hint"); h.style.opacity = 0;
 }
-cv.addEventListener("pointerdown", e => { e.preventDefault(); tap(e.clientX, e.clientY); });
+cv.addEventListener("pointerdown", e => { e.preventDefault(); tap(e.clientX, e.clientY); whoosh(); });
+// 惊飞声：真实椋鸟群从树上齐飞的录音（Freesound #545942，ilesinge，法国波尔多，2020-11-23，CC0），截前 6 秒做了淡入淡出。
+// 默认静音；点右上角按钮开声（手机要在点击里才能开启音频）。每次播放音高略有不同，连点会叠在一起，最多 3 层。
+let actx = null, buf = null, on = false, live = 0;
+const sndBtn = document.getElementById("snd");
+sndBtn.addEventListener("pointerdown", e => e.stopPropagation());
+sndBtn.addEventListener("click", async () => {
+  on = !on; sndBtn.textContent = on ? "🔊 有声" : "🔇 静音";
+  if (on && !actx) { actx = new (window.AudioContext || window.webkitAudioContext)();
+    try { const r = await fetch("starlings-takeoff.mp3"); buf = await actx.decodeAudioData(await r.arrayBuffer()); } catch (err) { buf = null; } }
+  if (actx && on) actx.resume();
+});
+function whoosh() {
+  if (!on || !actx || !buf || live >= 3) return;
+  const src = actx.createBufferSource(), g = actx.createGain();
+  src.buffer = buf; src.playbackRate.value = 0.92 + Math.random() * 0.16; g.gain.value = 0.8;
+  src.connect(g).connect(actx.destination); live++; src.onended = () => live--; src.start();
+}
 setTimeout(() => { document.getElementById("hint").style.opacity = 0.6; }, 8000);
 </script>
 </body>
