@@ -39,6 +39,9 @@ const CRUISE = 11;                       // 鸟群整体往右的巡航速度，
 const px = new Float32Array(N), py = new Float32Array(N), pz = new Float32Array(N);
 const vx = new Float32Array(N), vy = new Float32Array(N), vz = new Float32Array(N);
 const fear = new Float32Array(N);        // 惊慌程度 0..1，会传给邻居
+// 入夜归巢（参照 Sort Sol：日落后鸟群一股一股泻进芦苇丛）。perch 1 = 已落在芦苇上
+const perch = new Uint8Array(N), grp = new Float32Array(N), spX = new Float32Array(N), spY = new Float32Array(N), spZ = new Float32Array(N);
+for (let i = 0; i < N; i++) grp[i] = Math.random();
 for (let i = 0; i < N; i++) {
   const a = Math.random() * 6.283, r = Math.cbrt(Math.random()) * 22;
   px[i] = Math.cos(a) * r; py[i] = (Math.random() - 0.5) * 14 + 20; pz[i] = Math.sin(a) * r;
@@ -47,6 +50,19 @@ for (let i = 0; i < N; i++) {
 // 栖息地中心慢慢绕圈游走，鸟群跟着它在天空里翻卷
 const roost = { x: 0, y: 20, z: 0 };
 let t = 0, hawk = null, ripples = [];
+let rx0 = 0, go = 1, roosting = false, reedX = 0;   // rx0 栖息地基准往右推进；go 巡航系数（归巢时降到 0，镜头和背景停下）
+const sm = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+// 一天里的时段（相位 0 午夜、0.25 日出、0.75 日落）
+const ROOST = { slow: [0.72, 0.80], pour: [0.735, 0.80], lift: [0.255, 0.29], move: [0.27, 0.31], reedIn: [0.70, 0.78], reedOut: [0.27, 0.33] };
+function cruiseAt(ph) { return ph >= 0.5 ? 1 - sm(ROOST.slow[0], ROOST.slow[1], ph) : sm(ROOST.move[0], ROOST.move[1], ph); }
+function reedAt(ph) { return ph >= 0.5 ? sm(ROOST.reedIn[0], ROOST.reedIn[1], ph) : 1 - sm(ROOST.reedOut[0], ROOST.reedOut[1], ph); }
+// 黄昏开始减速时定下芦苇丛的位置：就在镜头停下的地方，每只鸟在画面下方的芦苇带里分到一个落脚点
+function pickSpots() {
+  const travel = CRUISE * DAY * (ROOST.slow[1] - ROOST.slow[0]) / 2;   // 镜头从全速平滑减到 0 还要走的距离
+  reedX = cam.tx + travel;
+  for (let i = 0; i < N; i++) { const z = (Math.random() - 0.5) * 40, rz = z + cam.dist, k = cam.f * SC() * 1.1 / rz;
+    const sx = W * (0.06 + Math.random() * 0.88), sy = H * (0.79 + Math.random() * 0.08);   // 落在芦苇秆中段，衬着天空看得见
+    spX[i] = reedX + (sx - W / 2) / k; spY[i] = cam.ty + cam.h - (sy - H * 0.46) / k; spZ[i] = z + cam.tz; } }
 // 暗带波（Science, 2026-11-26）：隼扑来时，鸟一只接一只侧翻，把深色的翅面亮给隼看。
 // 侧翻从隼那边一圈圈往外传，约每 0.75 秒发出一道，所以鸟群里会扫过一条条暗带。
 const BAND_DT = 0.75, BAND_V = 20, BAND_W = 3.2, BAND_N = 5;
@@ -79,17 +95,30 @@ function key(ix, iy, iz) { return (ix * 73856093) ^ (iy * 19349663) ^ (iz * 8349
 function buildGrid() {
   grid.clear();
   for (let i = 0; i < N; i++) { const k = key(Math.floor(px[i] / CELL), Math.floor(py[i] / CELL), Math.floor(pz[i] / CELL));
+    if (perch[i]) continue;
     let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(i); }
 }
 const nbI = new Int32Array(64), nbD = new Float32Array(64);
 
 function step(dt) {
   t += dt;
-  roost.x = t * CRUISE + Math.sin(t * 0.13) * 7 + Math.sin(t * 0.31) * 3;   // 栖息地一直往右走，鸟群跟着从左往右飞
+  const ph = ((t / DAY + DAY0) % 1 + 1) % 1;
+  go = cruiseAt(ph);
+  if (ph >= 0.5 && go < 1 && !roosting) { roosting = true; pickSpots(); }
+  if (ph < 0.5 && ph >= ROOST.lift[0]) roosting = false;   // 天亮起飞后不再往落脚点钻
+  rx0 += CRUISE * go * dt;
+  // 天亮：一群一群从芦苇里飞起（按 grp 分批）
+  if (ph >= ROOST.lift[0] && ph < 0.5) {
+    const cut = sm(ROOST.lift[0], ROOST.lift[1], ph);
+    for (let i = 0; i < N; i++) if (perch[i] && grp[i] <= cut) { perch[i] = 0; vx[i] = (Math.random() - 0.3) * 4; vy[i] = 10 + Math.random() * 4; vz[i] = (Math.random() - 0.5) * 4; } }
+  const pourCut = ph >= 0.5 ? sm(ROOST.pour[0], ROOST.pour[1], ph) * 1.02 : 1.02;   // 第几股开始往下泻
+  roost.x = rx0 + (Math.sin(t * 0.13) * 7 + Math.sin(t * 0.31) * 3) * go;   // 栖息地往右走，鸟群跟着从左往右飞；归巢时停在芦苇丛上空
   roost.z = Math.cos(t * 0.11) * 14;
   roost.y = 20 + Math.sin(t * 0.19) * 7;
   buildGrid();
   for (let i = 0; i < N; i++) {
+    if (perch[i]) continue;
+    const diving = roosting && grp[i] < pourCut;   // 轮到这一股：离开鸟群，往自己的落脚点俯冲
     const ix = Math.floor(px[i] / CELL), iy = Math.floor(py[i] / CELL), iz = Math.floor(pz[i] / CELL);
     let m = 0;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
@@ -112,7 +141,7 @@ function step(dt) {
     fy += Math.sin(pz[i] * fq + ft * 0.8) * 2.5 + Math.cos(px[i] * fq * 0.9 + ft) * 2.5;
     fz += Math.sin(px[i] * fq + ft * 1.1) * 7 + Math.cos(py[i] * fq * 1.2 - ft * 0.6) * 5;
     fy -= vy[i] * 0.6;
-    fx += (CRUISE + 1 - vx[i]) * 1.1 * (1 - fear[i] * 0.7);   // 整体有往右飞的意愿   // 爱平飞，鸟群容易压成一片薄层
+    fx += ((CRUISE + 1) * go - vx[i]) * 1.1 * (1 - fear[i] * 0.7);   // 整体有往右飞的意愿   // 爱平飞，鸟群容易压成一片薄层
     // 惊慌沿邻居传开，但每传一次弱一点
     fear[i] = Math.max(fear[i] * Math.exp(-dt * 0.9), fe * 0.93);
     // 回到栖息地（离得越远拉得越紧；惊慌时先不管）
@@ -122,20 +151,23 @@ function step(dt) {
     // 隼：附近的鸟急转逃离，并被吓到
     if (hawk) { const dx = px[i] - hawk.x, dy = py[i] - hawk.y, dz = pz[i] - hawk.z, d = Math.hypot(dx, dy, dz) + 1e-3;
       if (d < hawk.r) { const s = (1 - d / hawk.r) * 130 * Math.min(1, hawk.life * 1.5); fx += dx / d * s; fy += dy / d * s; fz += dz / d * s; fear[i] = Math.max(fear[i], 1 - d / hawk.r); } }
-    // 不往地上扎，也别飞太高
-    if (py[i] < 4) fy += (4 - py[i]) * 6; if (py[i] > 44) fy -= (py[i] - 44) * 6;
+    // 不往地上扎，也别飞太高（往芦苇里泻的鸟除外）
+    if (!diving && py[i] < 4) fy += (4 - py[i]) * 6; if (py[i] > 44) fy -= (py[i] - 44) * 6;
+    if (diving) { const dx = spX[i] - px[i], dy = spY[i] - py[i], dz = spZ[i] - pz[i], d = Math.hypot(dx, dy, dz) + 1e-3;
+      if (d < 1.2) { perch[i] = 1; px[i] = spX[i]; py[i] = spY[i]; pz[i] = spZ[i]; vx[i] = vy[i] = vz[i] = 0; fear[i] = 0; continue; }
+      fx = fx * 0.15 + dx / d * 60 + (dx / d * 14 - vx[i]) * 3; fy = fy * 0.15 + dy / d * 60 + (dy / d * 14 - vy[i]) * 3; fz = fz * 0.15 + dz / d * 60 + (dz / d * 14 - vz[i]) * 3; }
     vx[i] += fx * dt; vy[i] += fy * dt; vz[i] += fz * dt;
     let sp = Math.hypot(vx[i], vy[i], vz[i]) + 1e-3; const vmax = VMAX + fear[i] * 9;
     const tgt = Math.min(vmax, Math.max(VMIN, sp)); vx[i] *= tgt / sp; vy[i] *= tgt / sp * 0.98; vz[i] *= tgt / sp;
   }
-  for (let i = 0; i < N; i++) { px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; }
+  for (let i = 0; i < N; i++) if (!perch[i]) { px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; }
   if (hawk) { hawk.life -= dt / 1.6; hawk.x += hawk.vx * dt; hawk.y += hawk.vy * dt; hawk.z += hawk.vz * dt; if (hawk.life <= 0) hawk = null; }
 }
 
 // ---------- 画面 ----------
 let sky;
 // ---------- 昼夜循环：一整天 DAY 秒，从早晨开始（先白天后黑夜） ----------
-const DAY = 60; let DAY0 = 0.28;
+const DAY = 60; let DAY0 = 0.32;
 // 关键帧：相位 0 午夜、0.25 日出、0.5 正午、0.75 日落。天空四个色标、远山、树线、鸟色、星星亮度
 const KEYS = [
   [0.00, ["#05071a", "#0b1030", "#18204a", "#26305a"], [40, 48, 80, .55], [8, 10, 22], [78, 88, 130], 1],
@@ -195,6 +227,8 @@ function paintSky() {
   cx.lineTo(W, H); cx.fill();
   // 树线：先画平缓的地面，再在固定的世界位置种一棵棵树（每 14 px 一格，按格子编号哈希决定有没有树、多高）。
   // 之前用 sin(u*0.7) 每 4 px 采样，频率超过采样极限发生混叠，看起来树在往反方向走。
+  const ra = reedAt(tod.ph);
+  cx.globalAlpha = 1 - ra;
   cx.fillStyle = rgb(tod.tree); cx.beginPath(); cx.moveTo(0, H);
   const gy = u => H * 0.9 - (Math.sin(u * 0.013) * 8 + Math.sin(u * 0.051) * 4);
   for (let x = 0; x <= W + 4; x += 4) cx.lineTo(x, gy(x + o2));
@@ -208,14 +242,37 @@ function paintSky() {
     cx.moveTo(x - ww, base); cx.lineTo(x - ww * 0.55, base - hh * 0.45); cx.lineTo(x - ww * 0.75, base - hh * 0.45);
     cx.lineTo(x, base - hh); cx.lineTo(x + ww * 0.75, base - hh * 0.45); cx.lineTo(x + ww * 0.55, base - hh * 0.45); cx.lineTo(x + ww, base); cx.closePath(); }
   cx.fill();
+  cx.globalAlpha = 1;
+  if (ra > 0.01) reeds(o2, ra, 0);
+}
+// 芦苇丛：在固定的世界位置一根根种下（按格子编号哈希定高度、弯度），顶上是一簇芦花。
+// layer 0 画在鸟后面（密），layer 1 是鸟前面稀疏的几根，让落进去的鸟半藏在里面。
+function reeds(o, a, layer) {
+  const h01 = n => { n = Math.imul(n ^ (n >>> 13), 0x5bd1e995); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
+  const CW = layer ? 23 : 5, top = layer ? 0.83 : 0.8, base = H + 2;
+  const c0 = rgb(mix(tod.tree, [0, 0, 0], layer ? 0.35 : 0)), plume = rgb(mix(tod.tree, tod.sky[3], 0.35));
+  cx.globalAlpha = a; cx.strokeStyle = c0; cx.lineCap = "round";
+  if (!layer) { cx.fillStyle = c0; cx.fillRect(0, H * (top + 0.07), W, H); }
+  for (let c = Math.floor(o / CW) - 1; c * CW - o < W + CW; c++) {
+    const r = h01(c * 7907 + (layer ? 3 : 1)); if (layer && r < 0.45) continue;
+    const x = c * CW + h01(c * 29 + 7) * CW - o, hh = H * ((1 - top) * (0.55 + 0.6 * r)), lean = (h01(c * 61 + 2) - 0.5) * hh * 0.25;
+    cx.lineWidth = layer ? 2.2 : 1.3; cx.beginPath(); cx.moveTo(x, base); cx.quadraticCurveTo(x, base - hh * 0.6, x + lean, base - hh); cx.stroke();
+    if (h01(c * 13 + 5) < 0.7) { cx.fillStyle = plume; cx.beginPath(); cx.ellipse(x + lean * 1.08, base - hh - 5, 2.2, 7, lean / hh, 0, 6.283); cx.fill(); } }
+  cx.globalAlpha = 1;
 }
 function draw() {
   paintSky();
   const pts = [];
   waves = waves.filter(w => t - w.t0 < BAND_DT * (BAND_N - 1) + 4);
+  const perched = [];
   for (let i = 0; i < N; i++) { const p = project(px[i], py[i], pz[i]); if (!p) continue;
+    if (perch[i]) { perched.push([p, i]); continue; }
     const q = project(px[i] - vx[i] * 0.04, py[i] - vy[i] * 0.04, pz[i] - vz[i] * 0.04); pts.push([p[3], p, q, i]); }
   pts.sort((a, b) => b[0] - a[0]);
+  // 落在芦苇上的鸟：收起翅膀的小胖身子，头朝一边，一动不动
+  for (const [p, i] of perched) { const s = Math.max(1.2, p[2] * 0.45), d = grp[i] < 0.5 ? 1 : -1;
+    cx.fillStyle = rgb(mix(tod.tree, [0, 0, 0], 0.3)); cx.beginPath(); cx.ellipse(p[0], p[1], s * 1.25, s * 0.8, d * 0.35, 0, 6.283); cx.fill();
+    cx.beginPath(); cx.arc(p[0] + d * s * 1.1, p[1] - s * 0.6, s * 0.55, 0, 6.283); cx.fill(); }
   // 椋鸟飞行剪影（Cornell / RSPB / Audubon 图鉴）：尖头长喙、身子短胖、短方尾、短而尖的三角翅，
   // 远看像一颗四角星。翅膀在 3D 里上下扇，再投影到屏幕：侧面看是一上一下的「M」，从下面看才是四角星。
   // 振翅是一阵快扇、一阵滑翔（滑翔时翅膀平展），受惊时扇得更快。
@@ -258,6 +315,7 @@ function draw() {
     cx.strokeStyle = cx.fillStyle; cx.lineWidth = Math.max(0.8, 0.4 * U * p[2]); cx.lineCap = "round";
     cx.beginPath(); cx.moveTo(nb[0], nb[1]); cx.lineTo(tb[0], tb[1]); cx.stroke();
   }
+  { const ra = reedAt(tod.ph); if (ra > 0.01) reeds(cam.tx * SC() * 1.1 / cam.dist * 0.6, ra, 1); }
   ripples = ripples.filter(r => (r.a -= 0.016) > 0);
   for (const r of ripples) { cx.strokeStyle = `rgba(255,240,220,${r.a * 0.6})`; cx.lineWidth = 2; cx.beginPath(); cx.arc(r.x, r.y, (1 - r.a) * 90 + 6, 0, 6.283); cx.stroke(); }
 }
@@ -266,7 +324,7 @@ let last = performance.now();
 function loop(now) {
   let dt = Math.min(0.05, (now - last) / 1000); last = now;
   // 镜头不转，朝正前方；按巡航速度匀速向右平移（不追鸟群重心，所以鸟群会在画面里前后漂）
-  cam.tx += CRUISE * dt;
+  cam.tx += CRUISE * go * dt;   // 归巢后 go = 0：镜头停下，远山、树线、芦苇都不再移动
   // 两个半步，稳一点
   step(dt / 2); step(dt / 2);
   draw();
