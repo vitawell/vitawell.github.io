@@ -19,8 +19,8 @@
 </head>
 <body>
 <canvas id="c"></canvas>
-<div class="ui"><a href="./">← 回主页</a><b>椋鸟群飞</b><span><button id="snd" aria-label="声音">🔇 静音</button><span id="n"></span></span></div>
-<div class="hint" id="hint">点一下屏幕，像一只隼扑进鸟群，看暗带一道道扫开；右上角可开声</div>
+<div class="ui"><a href="./">← 回主页</a><b>椋鸟群飞</b><span><button id="snd" aria-label="声音">🔊 有声</button><span id="n"></span></span></div>
+<div class="hint" id="hint">点一下屏幕，像一只隼扑进鸟群，看暗带一道道扫开；右上角可静音</div>
 <script>
 // 椋鸟群飞（murmuration）
 // 每只鸟只看离自己最近的约 7 只同伴（真实椋鸟是“拓扑邻居”，约 6–7 只，Ballerini 等 2008），
@@ -50,22 +50,24 @@ for (let i = 0; i < N; i++) {
 // 栖息地中心慢慢绕圈游走，鸟群跟着它在天空里翻卷
 const roost = { x: 0, y: 20, z: 0 };
 let t = 0, hawk = null, ripples = [];
-let rx0 = 0, go = 1, roosting = false, reedX = 0, bed = null;   // bed：芦苇丛在世界里的位置 {a, b}（x 范围）   // rx0 栖息地基准往右推进；go 巡航系数（归巢时降到 0，镜头和背景停下）
+let rx0 = 0, go = 1, roosting = false, reedX = 0, bed = null;   // bed：芦苇丛在树线那一层里的位置 {a, b}（层坐标，像素）   // rx0 栖息地基准往右推进；go 巡航系数（归巢时降到 0，镜头和背景停下）
 const sm = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 // 一天里的时段（相位 0 午夜、0.25 日出、0.75 日落）
 const ROOST = { plan: 0.6, slow: [0.72, 0.80], pour: [0.735, 0.80], lift: [0.255, 0.29], move: [0.27, 0.31] };
 function cruiseAt(ph) { return ph >= 0.5 ? 1 - sm(ROOST.slow[0], ROOST.slow[1], ph) : sm(ROOST.move[0], ROOST.move[1], ph); }
 const KB = () => SC() * 1.1 / cam.dist;   // 鸟群那一层：1 个世界单位 = 多少屏幕像素
-// 下午先算好镜头会停在哪，把芦苇丛放在那里。它和鸟群在同一层，跟着原本的从左到右平移从画面右边移进来，
-// 镜头停下时正好铺满画面；天亮后再出发，它就从左边移出去。
+const BG = 1.0;   // 树线层平移速度（相对鸟群那一层）。原来 0.35，调快后入夜前芦苇丛能从右边一路移过来铺满画面
+const GY = u => H * 0.9 - (Math.sin(u * 0.013) * 8 + Math.sin(u * 0.051) * 4);   // 树线层的地面高度（u 是层坐标）
+// 下午先算好镜头会停在哪，在树线层里把那一段换成芦苇丛：它就是原背景的一部分，跟着原背景一起从右往左移，
+// 镜头停下时正好铺满画面；天亮后再出发，它就从左边移出去，后面又是树。
 function planBed(ph) {
   const travel = CRUISE * DAY * (ROOST.slow[1] - ROOST.slow[0]) / 2;   // 从全速平滑减到 0 还要走的距离
   reedX = cam.tx + CRUISE * (ROOST.slow[0] - ph) * DAY + travel;
-  const half = W / 2 / KB() + 6; bed = { a: reedX - half, b: reedX + half + 10 }; }
-// 黄昏开始减速时定下芦苇丛的位置：就在镜头停下的地方，每只鸟在画面下方的芦苇带里分到一个落脚点
+  const o = reedX * KB() * BG; bed = { a: o - 40, b: o + W + 40, o }; }
+// 黄昏开始减速时给每只鸟在芦苇根部的地上分一个落脚点
 function pickSpots() {
   for (let i = 0; i < N; i++) { const z = (Math.random() - 0.5) * 40, rz = z + cam.dist, k = cam.f * SC() * 1.1 / rz;
-    const sx = W * (0.05 + Math.random() * 0.9), sy = H * (0.885 + Math.random() * 0.07);   // 落在芦苇根部的地上
+    const sx = W * (0.04 + Math.random() * 0.92), sy = Math.min(H * 0.985, GY(sx + bed.o) + H * (0.012 + Math.random() * 0.06));
     spX[i] = reedX + (sx - W / 2) / k; spY[i] = cam.ty + cam.h - (sy - H * 0.46) / k; spZ[i] = z + cam.tz; } }
 // 暗带波（Science, 2026-11-26）：隼扑来时，鸟一只接一只侧翻，把深色的翅面亮给隼看。
 // 侧翻从隼那边一圈圈往外传，约每 0.75 秒发出一道，所以鸟群里会扫过一条条暗带。
@@ -225,15 +227,15 @@ function paintSky() {
   arc(sa + Math.PI, 11, "rgba(240,240,250,.92)", "rgba(200,210,255,.18)");
   // 远处芦苇和树线剪影
   // 远山和树线随镜头匀速往左退（视差），看得出在往右走
-  // 背景比鸟群远，所以退得比鸟群慢：按鸟群那一层的屏幕比例算，远山 0.15 倍、树线 0.35 倍
-  const kB = SC() * 1.1 / cam.dist, o1 = cam.tx * kB * 0.15, o2 = cam.tx * kB * 0.35;
+  // 按鸟群那一层的屏幕比例算：远山 0.15 倍、树线 BG 倍
+  const kB = SC() * 1.1 / cam.dist, o1 = cam.tx * kB * 0.15, o2 = cam.tx * kB * BG;
   cx.fillStyle = `rgba(${tod.hill[0] | 0},${tod.hill[1] | 0},${tod.hill[2] | 0},${tod.hill[3]})`; cx.beginPath(); cx.moveTo(0, H);
   for (let x = 0; x <= W + 8; x += 8) { const u = x + o1; cx.lineTo(x, H * 0.84 - (Math.sin(u * 0.006) * 18 + Math.sin(u * 0.017) * 8 + 14)); }
   cx.lineTo(W, H); cx.fill();
   // 树线：先画平缓的地面，再在固定的世界位置种一棵棵树（每 14 px 一格，按格子编号哈希决定有没有树、多高）。
   // 之前用 sin(u*0.7) 每 4 px 采样，频率超过采样极限发生混叠，看起来树在往反方向走。
   cx.fillStyle = rgb(tod.tree); cx.beginPath(); cx.moveTo(0, H);
-  const gy = u => H * 0.9 - (Math.sin(u * 0.013) * 8 + Math.sin(u * 0.051) * 4);
+  const gy = GY;
   for (let x = 0; x <= W + 4; x += 4) cx.lineTo(x, gy(x + o2));
   cx.lineTo(W, H); cx.fill();
   const CELL = 14, h01 = n => { n = Math.imul(n ^ (n >>> 13), 0x5bd1e995); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
@@ -241,33 +243,25 @@ function paintSky() {
   for (let c = Math.floor(o2 / CELL) - 1; c * CELL - o2 < W + CELL; c++) {
     const r = h01(c * 7919 + 17); if (r < 0.35) continue;
     const u = c * CELL + h01(c * 31 + 5) * CELL * 0.6, x = u - o2, base = gy(u) + 3;
+    if (bed && u > bed.a - 8 && u < bed.b + 8) continue;   // 这一段是芦苇丛，不种树
     const hh = 9 + h01(c * 131 + 9) * 16, ww = hh * (0.28 + h01(c * 57) * 0.1);
     cx.moveTo(x - ww, base); cx.lineTo(x - ww * 0.55, base - hh * 0.45); cx.lineTo(x - ww * 0.75, base - hh * 0.45);
     cx.lineTo(x, base - hh); cx.lineTo(x + ww * 0.75, base - hh * 0.45); cx.lineTo(x + ww * 0.55, base - hh * 0.45); cx.lineTo(x + ww, base); cx.closePath(); }
   cx.fill();
-  reeds(0);
+  reeds(o2);
 }
-// 芦苇丛：世界里 bed.a..bed.b 这一段。先是一片稍亮的湿地（盖住后面的树线），再一根根种芦苇，顶上一簇芦花。
-// 鸟落在芦苇根部的地上。layer 0 画在鸟后面，layer 1 是鸟前面稀疏的几根，让鸟半藏在苇丛里。两头的芦苇渐矮。
-function reeds(layer) {
-  if (!bed) return;
-  const k = KB(), sxOf = u => (u - cam.tx) * k + W / 2, xa = sxOf(bed.a), xb = sxOf(bed.b);
-  if (xb < -20 || xa > W + 20) return;
+// 芦苇丛：树线层里 bed.a..bed.b 这一段，和树一样种在固定的层坐标上、跟着原背景移动。
+// 一根根芦苇长在同一片地面上（根部错落在地面以下一点），顶上一簇芦花；两头的芦苇渐矮，和树线自然接上。
+function reeds(o) {
+  if (!bed || bed.b - o < -10 || bed.a - o > W + 10) return;
   const h01 = n => { n = Math.imul(n ^ (n >>> 13), 0x5bd1e995); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
-  const gTop = u => H * 0.85 - Math.sin(u * 0.9) * 3 - Math.sin(u * 0.23) * 5;
-  const edge = u => Math.min(1, (u - bed.a) / 10, (bed.b - u) / 10);
-  if (!layer) { cx.fillStyle = rgb(mix(tod.tree, tod.sky[3], 0.12)); cx.beginPath(); cx.moveTo(Math.max(-4, xa), H);
-    for (let x = Math.max(-4, xa); x <= Math.min(W + 4, xb); x += 4) { const u = (x - W / 2) / k + cam.tx; cx.lineTo(x, gTop(u) + (1 - Math.max(0, edge(u))) * H * 0.06); }
-    cx.lineTo(Math.min(W + 4, xb), H); cx.fill(); }
-  const CW = (layer ? 26 : 5) / k, c0 = rgb(mix(tod.tree, [0, 0, 0], layer ? 0.3 : 0)), plume = rgb(mix(tod.tree, tod.sky[3], 0.35));
-  cx.strokeStyle = c0; cx.lineCap = "round";
-  const u0 = Math.max(bed.a, cam.tx - W / 2 / k - 2), u1 = Math.min(bed.b, cam.tx + W / 2 / k + 2);
-  for (let c = Math.floor(u0 / CW); c * CW < u1; c++) {
-    const r = h01(c * 7907 + (layer ? 3 : 1)); if (layer && r < 0.45) continue;
-    const u = c * CW + h01(c * 29 + 7) * CW, e = edge(u); if (e <= 0) continue;
-    const x = sxOf(u), root = layer ? H * (0.97 + h01(c * 17) * 0.05) : gTop(u) + H * (0.01 + h01(c * 17) * 0.09);
-    const hh = H * (0.1 + 0.11 * r) * (0.35 + 0.65 * e), lean = (h01(c * 61 + 2) - 0.5) * hh * 0.25;
-    cx.lineWidth = layer ? 2.2 : 1.3; cx.beginPath(); cx.moveTo(x, root); cx.quadraticCurveTo(x, root - hh * 0.6, x + lean, root - hh); cx.stroke();
+  const CW = 5, plume = rgb(mix(tod.tree, tod.sky[3], 0.35));
+  cx.strokeStyle = rgb(tod.tree); cx.lineCap = "round"; cx.lineWidth = 1.3;
+  for (let c = Math.floor(Math.max(bed.a, o - 10) / CW); c * CW < Math.min(bed.b, o + W + 10); c++) {
+    const u = c * CW + h01(c * 29 + 7) * CW, e = Math.min(1, (u - bed.a) / 40, (bed.b - u) / 40); if (e <= 0) continue;
+    const r = h01(c * 7907 + 1), x = u - o, root = GY(u) + 2 + H * h01(c * 17) * 0.07;
+    const hh = H * (0.08 + 0.1 * r) * (0.3 + 0.7 * e), lean = (h01(c * 61 + 2) - 0.5) * hh * 0.25;
+    cx.beginPath(); cx.moveTo(x, root); cx.quadraticCurveTo(x, root - hh * 0.6, x + lean, root - hh); cx.stroke();
     if (h01(c * 13 + 5) < 0.7) { cx.fillStyle = plume; cx.beginPath(); cx.ellipse(x + lean * 1.08, root - hh - 5, 2.2, 7, lean / hh, 0, 6.283); cx.fill(); } }
 }
 function draw() {
@@ -325,7 +319,6 @@ function draw() {
     cx.strokeStyle = cx.fillStyle; cx.lineWidth = Math.max(0.8, 0.4 * U * p[2]); cx.lineCap = "round";
     cx.beginPath(); cx.moveTo(nb[0], nb[1]); cx.lineTo(tb[0], tb[1]); cx.stroke();
   }
-  reeds(1);
   ripples = ripples.filter(r => (r.a -= 0.016) > 0);
   for (const r of ripples) { cx.strokeStyle = `rgba(255,240,220,${r.a * 0.6})`; cx.lineWidth = 2; cx.beginPath(); cx.arc(r.x, r.y, (1 - r.a) * 90 + 6, 0, 6.283); cx.stroke(); }
 }
@@ -356,18 +349,23 @@ function tap(sx, sy) {
 // 夜里（黄昏开始归巢到天亮起飞）鸟在睡觉：点屏幕没反应，也不发声
 cv.addEventListener("pointerdown", e => { e.preventDefault(); if (roosting) return; tap(e.clientX, e.clientY); whoosh(); });
 // 惊飞声：真实椋鸟群从树上齐飞的录音（Freesound #545942，ilesinge，法国波尔多，2020-11-23，CC0），截前 6 秒做了淡入淡出。
-// 默认静音；点右上角按钮开声（手机要在点击里才能开启音频）。每次播放音高略有不同，连点会叠在一起，最多 3 层。
-let actx = null, buf = null, on = false, live = 0;
+// 默认有声；右上角按钮可静音。手机要在点击里才能开启音频，所以第一次点屏幕时才建音频、解码录音。每次播放音高略有不同，连点会叠在一起，最多 3 层。
+let actx = null, buf = null, on = true, live = 0, loading = null;
 const sndBtn = document.getElementById("snd");
 sndBtn.addEventListener("pointerdown", e => e.stopPropagation());
-sndBtn.addEventListener("click", async () => {
+sndBtn.textContent = "🔊 有声";
+function ensureAudio() {
+  if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)();
+    loading = fetch("starlings-takeoff.mp3").then(r => r.arrayBuffer()).then(a => actx.decodeAudioData(a)).then(b => { buf = b; }).catch(() => { buf = null; }); }
+  actx.resume(); return loading; }
+sndBtn.addEventListener("click", () => {
   on = !on; sndBtn.textContent = on ? "🔊 有声" : "🔇 静音";
-  if (on && !actx) { actx = new (window.AudioContext || window.webkitAudioContext)();
-    try { const r = await fetch("starlings-takeoff.mp3"); buf = await actx.decodeAudioData(await r.arrayBuffer()); } catch (err) { buf = null; } }
-  if (actx && on) actx.resume();
+  if (on) ensureAudio();
 });
-function whoosh() {
-  if (!on || !actx || !buf || live >= 3) return;
+async function whoosh() {
+  if (!on) return;
+  await ensureAudio();
+  if (!buf || live >= 3) return;
   const src = actx.createBufferSource(), g = actx.createGain();
   src.buffer = buf; src.playbackRate.value = 0.92 + Math.random() * 0.16; g.gain.value = 0.8;
   src.connect(g).connect(actx.destination); live++; src.onended = () => live--; src.start();
